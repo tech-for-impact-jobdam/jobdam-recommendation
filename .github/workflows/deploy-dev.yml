@@ -1,4 +1,5 @@
 name: Deploy recommendation to dev
+run-name: Deploy recommendation to dev (${{ github.ref_name }})
 
 on:
   workflow_dispatch:
@@ -17,7 +18,6 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -25,7 +25,8 @@ jobs:
       ECR_REGISTRY: ${{ secrets.ECR_REGISTRY }}
       EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out selected branch
+        uses: actions/checkout@v4
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-region: ${{ env.AWS_REGION }}
