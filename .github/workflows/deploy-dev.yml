@@ -1,0 +1,82 @@
+name: Deploy recommendation to dev
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy after pushing the image (disable for first infra bootstrap)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jobdam-recommendation-dev-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AWS_REGION: ap-southeast-2
+      ECR_REGISTRY: ${{ secrets.ECR_REGISTRY }}
+      EC2_INSTANCE_ID: ${{ secrets.EC2_INSTANCE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      - uses: aws-actions/amazon-ecr-login@v2
+      - name: Build, verify and push image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$ECR_REGISTRY/jobdam-recommendation:$GITHUB_SHA"
+          docker build -t "$image" .
+          docker run -d --name recommendation-smoke "$image"
+          trap 'docker rm -f recommendation-smoke >/dev/null' EXIT
+          ready=false
+          for attempt in {1..30}; do
+            if docker exec recommendation-smoke python -c 'import json,urllib.request; r=urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=3); assert r.status==200 and json.load(r)=={"status":"ok","service":"jobdam-recommendation"}'; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          [[ "$ready" == true ]] || { docker logs recommendation-smoke; exit 1; }
+          if ! aws ecr describe-images --repository-name jobdam-recommendation --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
+            docker push "$image"
+          fi
+          echo "Published image: $image"
+      - name: Deploy image to EC2
+        if: inputs.deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$ECR_REGISTRY/jobdam-recommendation:$GITHUB_SHA"
+          params=$(jq -nc --arg image "$image" '{commands: [("bash /opt/jobdam/scripts/deploy-recommendation.sh " + ($image | @sh))], executionTimeout: ["480"]}')
+          command_id=$(aws ssm send-command --instance-ids "$EC2_INSTANCE_ID" --document-name AWS-RunShellScript --parameters "$params" --timeout-seconds 120 --query Command.CommandId --output text)
+          for attempt in {1..120}; do
+            if result=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$EC2_INSTANCE_ID" 2>&1); then
+              status=$(jq -r '.Status' <<< "$result")
+              case "$status" in
+                Pending|InProgress|Delayed|Cancelling) ;;
+                *)
+                  jq -r '.StandardOutputContent, .StandardErrorContent' <<< "$result"
+                  [[ "$status" == Success ]]
+                  exit $?
+                  ;;
+              esac
+            elif [[ "$result" != *InvocationDoesNotExist* ]]; then
+              echo "$result" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "Timed out waiting for SSM command $command_id" >&2
+          exit 1
