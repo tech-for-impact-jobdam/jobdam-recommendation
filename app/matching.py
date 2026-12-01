@@ -1,9 +1,11 @@
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/matching", tags=["matching"])
+
+MOCK_ALGORITHM_VERSION = "mock-v1"
 
 
 class SeniorInput(BaseModel):
@@ -29,30 +31,124 @@ class MatchingRequest(BaseModel):
     excludedPairs: list[PairInput] = Field(default_factory=list)
 
 
-class MatchingError(BaseModel):
-    code: Literal["MATCHING_ALGORITHM_NOT_READY"]
-    message: str
+class CandidateOutput(BaseModel):
+    candidateId: int
+    runId: int
+    seniorId: int
+    jobId: int
+    feasibility: Literal["FEASIBLE", "REVIEW", "INFEASIBLE"]
+    fitScore: float
+    isExcluded: bool
+    exclusionReason: str | None = None
+    exclusionNote: str | None = None
+    detail: dict[str, Any]
 
 
-@router.post("/check", status_code=501, response_model=MatchingError)
-async def check(_: MatchingRequest) -> MatchingError:
-    """필수조건 검사 입력 계약. 실제 계산기는 별도 구현한다."""
-    raise HTTPException(
-        status_code=501,
+class CheckResponse(BaseModel):
+    runId: int
+    recruitmentId: int
+    operation: Literal["CHECK"]
+    mock: Literal[True]
+    algorithmVersion: str
+    candidates: list[CandidateOutput]
+
+
+class ResultOutput(BaseModel):
+    resultId: int
+    runId: int
+    seniorId: int
+    jobId: int | None
+    outcome: Literal["ASSIGNED", "UNASSIGNED"]
+    fitScore: float | None
+    detail: dict[str, Any]
+
+
+class OptimizeResponse(BaseModel):
+    runId: int
+    recruitmentId: int
+    operation: Literal["OPTIMIZE"]
+    mock: Literal[True]
+    algorithmVersion: str
+    results: list[ResultOutput]
+
+
+def candidate_id(run_id: int, senior_id: int, job_id: int) -> int:
+    return run_id * 1_000_000 + senior_id * 1_000 + job_id
+
+
+def excluded_pairs(request: MatchingRequest) -> set[tuple[int, int]]:
+    return {(pair.seniorId, pair.jobId) for pair in request.excludedPairs}
+
+
+def make_candidate(
+    request: MatchingRequest,
+    senior_id: int,
+    job_id: int,
+    excluded: bool,
+) -> CandidateOutput:
+    return CandidateOutput(
+        candidateId=candidate_id(request.runId, senior_id, job_id),
+        runId=request.runId,
+        seniorId=senior_id,
+        jobId=job_id,
+        feasibility="REVIEW" if excluded else "FEASIBLE",
+        fitScore=70.0 if excluded else 85.0,
+        isExcluded=excluded,
         detail={
-            "code": "MATCHING_ALGORITHM_NOT_READY",
-            "message": "Matching check algorithm is not implemented.",
+            "reasons": ["mock response"],
+            "unmet": [],
+            "toCheck": ["real matching policy"],
         },
     )
 
 
-@router.post("/optimize", status_code=501, response_model=MatchingError)
-async def optimize(_: MatchingRequest) -> MatchingError:
-    """최적화 입력 계약. 실제 계산기는 별도 구현한다."""
-    raise HTTPException(
-        status_code=501,
-        detail={
-            "code": "MATCHING_ALGORITHM_NOT_READY",
-            "message": "Matching optimize algorithm is not implemented.",
-        },
+@router.post("/check", response_model=CheckResponse)
+async def check(request: MatchingRequest) -> CheckResponse:
+    """필수조건 검사 API의 mock 응답을 반환한다."""
+    excluded = excluded_pairs(request)
+    candidates = [
+        make_candidate(request, senior.id, job.id, (senior.id, job.id) in excluded)
+        for senior in request.seniors
+        for job in request.jobs
+    ]
+    return CheckResponse(
+        runId=request.runId,
+        recruitmentId=request.recruitmentId,
+        operation="CHECK",
+        mock=True,
+        algorithmVersion=MOCK_ALGORITHM_VERSION,
+        candidates=candidates,
+    )
+
+
+@router.post("/optimize", response_model=OptimizeResponse)
+async def optimize(request: MatchingRequest) -> OptimizeResponse:
+    """최적화 API의 mock 응답을 반환한다."""
+    excluded = excluded_pairs(request)
+    results: list[ResultOutput] = []
+    for index, senior in enumerate(request.seniors):
+        job = request.jobs[index % len(request.jobs)]
+        pair = (senior.id, job.id)
+        assigned = pair not in excluded
+        results.append(
+            ResultOutput(
+                resultId=request.runId * 1_000 + senior.id,
+                runId=request.runId,
+                seniorId=senior.id,
+                jobId=job.id if assigned else None,
+                outcome="ASSIGNED" if assigned else "UNASSIGNED",
+                fitScore=85.0 if assigned else None,
+                detail={
+                    "reasons": ["mock response"],
+                    "unmatchedReason": "excluded pair" if not assigned else None,
+                },
+            )
+        )
+    return OptimizeResponse(
+        runId=request.runId,
+        recruitmentId=request.recruitmentId,
+        operation="OPTIMIZE",
+        mock=True,
+        algorithmVersion=MOCK_ALGORITHM_VERSION,
+        results=results,
     )

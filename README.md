@@ -4,6 +4,15 @@ FastAPI 서버의 실행과 통신만 확인하는 초기 구성입니다. 모�
 
 `GET /health`는 `{"status":"ok","service":"jobdam-recommendation"}`을 반환합니다. Swagger·OpenAPI 경로는 현재 제공하지 않습니다.
 
+## 매칭 계산 API
+
+현재는 연동 테스트를 위한 mock 계산기를 제공합니다.
+
+- `POST /matching/check`: 전달받은 시니어·일자리의 모든 조합을 후보로 반환
+- `POST /matching/optimize`: 시니어별 일자리를 순서대로 배정한 mock 결과 반환
+
+응답에는 `mock: true`와 `algorithmVersion: "mock-v1"`가 포함됩니다. 이 결과는 DB에 저장하지 않으며, 실제 알고리즘으로 교체할 때 같은 요청·응답 계약을 유지합니다.
+
 ## 로컬 실행 (Windows)
 
 Docker Desktop을 실행한 뒤 저장소에서 다음 명령을 사용합니다.
