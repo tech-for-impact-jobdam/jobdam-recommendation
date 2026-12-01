@@ -1,5 +1,7 @@
 from fastapi import FastAPI
 
+from .matching import router as matching_router
+
 app = FastAPI(
     title="Jobdam recommendation",
     docs_url=None,
@@ -7,6 +9,8 @@ app = FastAPI(
     openapi_url=None,
     redirect_slashes=False,
 )
+
+app.include_router(matching_router)
 
 
 @app.get("/health")
