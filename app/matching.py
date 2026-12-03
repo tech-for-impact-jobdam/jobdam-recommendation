@@ -3,6 +3,8 @@ from typing import Any, Literal
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from .feasibility import evaluate_pair
+
 router = APIRouter(prefix="/matching", tags=["matching"])
 
 MOCK_ALGORITHM_VERSION = "mock-v1"
@@ -37,7 +39,7 @@ class CandidateOutput(BaseModel):
     seniorId: int
     jobId: int
     feasibility: Literal["FEASIBLE", "REVIEW", "INFEASIBLE"]
-    fitScore: float
+    fitScore: float | None
     isExcluded: bool
     exclusionReason: str | None = None
     exclusionNote: str | None = None
@@ -86,18 +88,21 @@ def make_candidate(
     job_id: int,
     excluded: bool,
 ) -> CandidateOutput:
+    evaluation = evaluate_pair(senior.values, job.values, excluded=excluded)
     return CandidateOutput(
         candidateId=candidate_id(request.runId, senior_id, job_id),
         runId=request.runId,
         seniorId=senior_id,
         jobId=job_id,
-        feasibility="REVIEW" if excluded else "FEASIBLE",
-        fitScore=70.0 if excluded else 85.0,
+        feasibility=evaluation.feasibility,
+        fitScore=None,
         isExcluded=excluded,
+        exclusionReason="OTHER" if excluded else None,
         detail={
-            "reasons": ["mock response"],
-            "unmet": [],
-            "toCheck": ["real matching policy"],
+            "reasons": evaluation.reasons,
+            "unmet": evaluation.unmet,
+            "toCheck": evaluation.to_check,
+            "commute": evaluation.commute,
         },
     )
 
