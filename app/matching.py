@@ -9,9 +9,6 @@ from .scoring import score_pair
 
 router = APIRouter(prefix="/matching", tags=["matching"])
 
-MOCK_ALGORITHM_VERSION = "mock-v1"
-
-
 class SeniorInput(BaseModel):
     id: int
     values: dict[str, Any] = Field(default_factory=dict)
@@ -52,7 +49,7 @@ class CheckResponse(BaseModel):
     runId: int
     recruitmentId: int
     operation: Literal["CHECK"]
-    mock: Literal[True]
+    mock: bool
     algorithmVersion: str
     candidates: list[CandidateOutput]
 
@@ -71,7 +68,7 @@ class OptimizeResponse(BaseModel):
     runId: int
     recruitmentId: int
     operation: Literal["OPTIMIZE"]
-    mock: Literal[True]
+    mock: bool
     algorithmVersion: str
     results: list[ResultOutput]
 
@@ -86,17 +83,17 @@ def excluded_pairs(request: MatchingRequest) -> set[tuple[int, int]]:
 
 def make_candidate(
     request: MatchingRequest,
-    senior_id: int,
-    job_id: int,
+    senior: SeniorInput,
+    job: JobInput,
     excluded: bool,
 ) -> CandidateOutput:
     evaluation = evaluate_pair(senior.values, job.values, excluded=excluded)
     fit_score, score_detail = score_pair(senior.values, job.values)
     return CandidateOutput(
-        candidateId=candidate_id(request.runId, senior_id, job_id),
+        candidateId=candidate_id(request.runId, senior.id, job.id),
         runId=request.runId,
-        seniorId=senior_id,
-        jobId=job_id,
+        seniorId=senior.id,
+        jobId=job.id,
         feasibility=evaluation.feasibility,
         fitScore=fit_score if evaluation.feasibility == "FEASIBLE" else None,
         isExcluded=excluded,
@@ -113,10 +110,10 @@ def make_candidate(
 
 @router.post("/check", response_model=CheckResponse)
 async def check(request: MatchingRequest) -> CheckResponse:
-    """필수조건 검사 API의 mock 응답을 반환한다."""
+    """Return feasibility and fit information for every requested pair."""
     excluded = excluded_pairs(request)
     candidates = [
-        make_candidate(request, senior.id, job.id, (senior.id, job.id) in excluded)
+        make_candidate(request, senior, job, (senior.id, job.id) in excluded)
         for senior in request.seniors
         for job in request.jobs
     ]
@@ -124,8 +121,8 @@ async def check(request: MatchingRequest) -> CheckResponse:
         runId=request.runId,
         recruitmentId=request.recruitmentId,
         operation="CHECK",
-        mock=True,
-        algorithmVersion=MOCK_ALGORITHM_VERSION,
+        mock=False,
+        algorithmVersion="mvp-v1",
         candidates=candidates,
     )
 
@@ -153,7 +150,7 @@ async def optimize(request: MatchingRequest) -> OptimizeResponse:
         runId=request.runId,
         recruitmentId=request.recruitmentId,
         operation="OPTIMIZE",
-        mock=True,
+        mock=False,
         algorithmVersion="mvp-v1",
         results=results,
     )

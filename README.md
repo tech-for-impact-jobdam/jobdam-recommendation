@@ -1,17 +1,35 @@
 # Jobdam recommendation
 
-FastAPI 서버의 실행과 통신만 확인하는 초기 구성입니다. 모델·추천 로직·DB 연결은 아직 없습니다.
+FastAPI 기반의 매칭 계산 서비스입니다. 대상 조회와 결과 저장은 `jobdam-be`가 담당하고,
+이 서비스는 전달받은 시니어·일자리 입력으로 필수조건 검사와 전역 배정을 수행합니다.
 
 `GET /health`는 `{"status":"ok","service":"jobdam-recommendation"}`을 반환합니다. Swagger·OpenAPI 경로는 현재 제공하지 않습니다.
 
 ## 매칭 계산 API
 
-현재는 연동 테스트를 위한 mock 계산기를 제공합니다.
+현재는 외부 모델·지도 API 없이 재현 가능한 MVP 계산기를 제공합니다.
 
-- `POST /matching/check`: 전달받은 시니어·일자리의 모든 조합을 후보로 반환
-- `POST /matching/optimize`: 시니어별 일자리를 순서대로 배정한 mock 결과 반환
+- `POST /matching/check`: 모든 시니어–일자리 조합의 필수조건 판정과 적합도 반환
+- `POST /matching/optimize`: 정원·제외 조합을 반영한 전역 배정 결과 반환
 
-응답에는 `mock: true`와 `algorithmVersion: "mock-v1"`가 포함됩니다. 이 결과는 DB에 저장하지 않으며, 실제 알고리즘으로 교체할 때 같은 요청·응답 계약을 유지합니다.
+응답에는 `mock: false`와 `algorithmVersion: "mvp-v1"`가 포함됩니다. 계산 결과를 DB에 저장하는 역할은 `jobdam-be`가 담당합니다.
+
+## MVP 입력 규칙
+
+BE는 `seniors[].values`와 `jobs[].values`에 DB에서 읽은 정규화 데이터를 넣습니다. 현재 계산기는 다음 필드를 해석합니다.
+
+| 입력 | 주요 필드 | 용도 |
+| --- | --- | --- |
+| 시니어 | `programType`, `applicationStatus`, `seniorSelection` | 사업 유형·선발 상태·우선순위 |
+| 시니어 | `answers`, `experiences` | 필수조건·통근·경험 기반 점수 |
+| 시니어 | `preferredTasks`, `avoidedTasks`, `environmentPreferences` | 선호·근무환경 점수 |
+| 일자리 | `programType`, `status`, `capacity`, `remainingCapacity` | 대상 유효성·정원 |
+| 일자리 | `requirements`, `tasks`, `environment` | 필수조건·직무·환경 비교 |
+| 일자리 | `commuteMinutes` | 캐시된 통근 결과 기반 점수 |
+
+필수조건 판정은 `FEASIBLE`, `REVIEW`, `INFEASIBLE`로 구분합니다. 통근 경로·필수 응답처럼 판단에 필요한 정보가 없으면 임의로 탈락시키지 않고 `REVIEW`로 반환합니다. `OPTIMIZE`는 `FEASIBLE` 조합만 사용합니다.
+
+적합도는 현재 `skill 0.40`, `preference 0.25`, `commute 0.25`, `environment 0.10` 가중치를 사용합니다. 경험–직무 의미 유사도는 임베딩 연동 전까지 토큰 겹침 기반으로 계산하며, 응답의 `detail.score.evidence`에 근거를 남깁니다.
 
 ## 로컬 실행 (Windows)
 
