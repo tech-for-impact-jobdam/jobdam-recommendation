@@ -81,6 +81,33 @@ def _minutes(value: Any) -> int | None:
     return None
 
 
+def _accessibility_check(
+    senior: dict[str, Any], route: dict[str, Any], feature: str, answer_code: str
+) -> tuple[str, str] | None:
+    """Check a route accessibility feature using tri-state route data.
+
+    Route values are intentionally tri-state: true means confirmed present,
+    false means confirmed absent, and null means the provider did not expose
+    the information. Unknown accessibility data must be reviewed instead of
+    being treated as safe.
+    """
+    route_mode = str(_value(route, "routeMode") or "").upper()
+    route_value = _value(route, feature)
+    # A car route does not use the pedestrian network. Missing pedestrian
+    # accessibility metadata is therefore not an unknown constraint for CAR.
+    if route_mode == "CAR" and route_value is None:
+        return None
+    if not isinstance(route_value, bool):
+        return "REVIEW", answer_code
+
+    senior_can_use = _as_bool(_answer(senior, answer_code))
+    if senior_can_use is None:
+        return "REVIEW", answer_code
+    if route_value and not senior_can_use:
+        return "INFEASIBLE", answer_code
+    return None
+
+
 def _schedule(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str | None, str | None]:
     job_days = _as_set(_value(job, "workDays", "days"))
     senior_days = _as_set(
@@ -179,6 +206,19 @@ def _commute(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str, str, dic
             if walk_minutes is not None and walk_limit is not None and float(walk_minutes) > float(walk_limit):
                 route_checks.append({"status": "INFEASIBLE", "reasonCode": "WALK_DURATION", "totalWalkMinutes": walk_minutes})
                 continue
+            accessibility_checks = []
+            for feature, answer_code in (("stairs", "WALK_STAIRS"), ("slope", "WALK_SLOPE")):
+                check = _accessibility_check(senior, route, feature, answer_code)
+                if check:
+                    accessibility_checks.append({"status": check[0], "reasonCode": check[1]})
+            if any(check["status"] == "INFEASIBLE" for check in accessibility_checks):
+                failed = next(check for check in accessibility_checks if check["status"] == "INFEASIBLE")
+                route_checks.append({"status": "INFEASIBLE", "reasonCode": failed["reasonCode"]})
+                continue
+            if any(check["status"] == "REVIEW" for check in accessibility_checks):
+                pending = next(check for check in accessibility_checks if check["status"] == "REVIEW")
+                route_checks.append({"status": "REVIEW", "reasonCode": pending["reasonCode"]})
+                continue
             route_checks.append({"status": "FEASIBLE", "routeMode": _value(route, "routeMode")})
         except (TypeError, ValueError):
             route_checks.append({"status": "REVIEW", "reasonCode": "COMMUTE_DATA"})
@@ -189,9 +229,17 @@ def _commute(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str, str, dic
             "routes": route_checks,
         }
     if any(check["status"] == "REVIEW" for check in route_checks) or not route_checks:
-        return "REVIEW", "COMMUTE_DATA", {
+        review_reason = next(
+            (
+                str(check.get("reasonCode"))
+                for check in route_checks
+                if check.get("status") == "REVIEW" and check.get("reasonCode")
+            ),
+            "COMMUTE_DATA",
+        )
+        return "REVIEW", review_reason, {
             "result": "REVIEW",
-            "reasonCode": "COMMUTE_DATA",
+            "reasonCode": review_reason,
             "routes": route_checks,
         }
     reason = str(route_checks[0].get("reasonCode") or "COMMUTE_DATA")

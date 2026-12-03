@@ -64,6 +64,75 @@ def test_any_route_that_meets_commute_conditions_is_feasible():
     assert result.feasibility == "FEASIBLE"
 
 
+def test_stairs_route_is_infeasible_when_senior_cannot_use_stairs():
+    result = evaluate_pair(
+        {
+            "commuteModes": ["WALK"],
+            "answers": {
+                "COMMUTE_CONSTRAINT": False,
+                "COMMUTE_MAX_TIME": 60,
+                "WALK_STAIRS": False,
+            },
+            "commuteByJobId": {
+                "31": {
+                    "routes": [
+                        {"routeMode": "WALK", "durationMinutes": 30, "stairs": True, "slope": False}
+                    ]
+                }
+            },
+        },
+        {"id": 31, "status": "OPEN"},
+    )
+    assert result.feasibility == "INFEASIBLE"
+    assert "WALK_STAIRS" in result.unmet
+
+
+def test_unknown_accessibility_is_review():
+    result = evaluate_pair(
+        {
+            "commuteModes": ["WALK"],
+            "answers": {
+                "COMMUTE_CONSTRAINT": False,
+                "COMMUTE_MAX_TIME": 60,
+                "WALK_STAIRS": False,
+            },
+            "commuteByJobId": {
+                "31": {
+                    "routes": [
+                        {"routeMode": "WALK", "durationMinutes": 30, "stairs": None, "slope": None}
+                    ]
+                }
+            },
+        },
+        {"id": 31, "status": "OPEN"},
+    )
+    assert result.feasibility == "REVIEW"
+    assert "WALK_STAIRS" in result.to_check
+
+
+def test_car_route_does_not_require_pedestrian_accessibility_metadata():
+    result = evaluate_pair(
+        {
+            "commuteModes": ["CAR"],
+            "answers": {
+                "COMMUTE_CONSTRAINT": False,
+                "COMMUTE_MAX_TIME": 60,
+                "WALK_STAIRS": False,
+                "WALK_SLOPE": False,
+            },
+            "commuteByJobId": {
+                "31": {
+                    "routes": [
+                        {"routeMode": "CAR", "durationMinutes": 30, "stairs": None, "slope": None}
+                    ]
+                }
+            },
+        },
+        {"id": 31, "status": "OPEN"},
+    )
+    assert result.feasibility == "FEASIBLE"
+
+
 def test_required_requirement_mismatch_is_infeasible():
     result = evaluate_pair(
         {"answers": {"CARRY_WEIGHT": 2}},

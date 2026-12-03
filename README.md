@@ -29,6 +29,8 @@ BE는 `seniors[].values`와 `jobs[].values`에 DB에서 읽은 정규화 데이�
 
 필수조건 판정은 `FEASIBLE`, `REVIEW`, `INFEASIBLE`로 구분합니다. 통근 경로·필수 응답처럼 판단에 필요한 정보가 없으면 임의로 탈락시키지 않고 `REVIEW`로 반환합니다. `OPTIMIZE`는 `FEASIBLE` 조합만 사용합니다.
 
+계단·경사 조건도 같은 원칙을 따릅니다. 도보·대중교통 경로에서 `stairs` 또는 `slope`가 `true`이고 시니어가 해당 이동을 할 수 없으면 `INFEASIBLE`, 값이 `null`이면 `REVIEW`입니다. `false`는 해당 요소가 확인되지 않음을 뜻하므로 통과합니다. 자동차 경로는 보행 경로가 아니므로 계단·경사 정보가 `null`이어도 해당 조건으로 `REVIEW`하지 않습니다.
+
 적합도는 현재 `skill 0.40`, `preference 0.25`, `commute 0.25`, `environment 0.10` 가중치를 사용합니다. 경험–직무 의미 유사도는 임베딩 연동 전까지 토큰 겹침 기반으로 계산하며, 응답의 `detail.score.evidence`에 근거를 남깁니다.
 
 ## 로컬 실행 (Windows)
