@@ -131,7 +131,11 @@ def _commute(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str, str, dic
             "reasonCode": "COMMUTE_CONSTRAINT",
         }
 
+    per_job = _value(senior, "commuteByJobId")
+    per_job_result = per_job.get(str(_value(job, "id"))) if isinstance(per_job, dict) else None
     estimated = _value(job, "commuteMinutes", "estimatedCommuteMinutes")
+    if isinstance(per_job_result, dict):
+        estimated = _value(per_job_result, "durationMinutes", "commuteMinutes")
     if estimated is None:
         estimated = _value(senior, "commuteMinutes", "estimatedCommuteMinutes")
     maximum = _answer(senior, "COMMUTE_MAX_TIME", "maxCommuteMinutes")

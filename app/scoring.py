@@ -107,7 +107,11 @@ def _preference_score(senior: dict[str, Any], job: dict[str, Any]) -> tuple[floa
 
 
 def _commute_score(senior: dict[str, Any], job: dict[str, Any]) -> tuple[float, dict[str, Any]]:
+    per_job = _value(senior, "commuteByJobId")
+    per_job_result = per_job.get(str(_value(job, "id"))) if isinstance(per_job, dict) else None
     minutes = _value(job, "commuteMinutes", "estimatedCommuteMinutes")
+    if isinstance(per_job_result, dict):
+        minutes = _value(per_job_result, "durationMinutes", "commuteMinutes")
     if minutes is None:
         minutes = _value(senior, "commuteMinutes", "estimatedCommuteMinutes")
     maximum = _answer(senior, "COMMUTE_MAX_TIME", "maxCommuteMinutes")
