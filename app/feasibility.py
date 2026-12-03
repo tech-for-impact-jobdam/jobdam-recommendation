@@ -69,6 +69,36 @@ def _as_set(value: Any) -> set[str]:
     return set()
 
 
+def _text(value: Any) -> str:
+    if isinstance(value, dict):
+        return " ".join(_text(item) for item in value.values())
+    if isinstance(value, (list, tuple, set)):
+        return " ".join(_text(item) for item in value)
+    return "" if value is None else str(value)
+
+
+AVOIDED_TASK_KEYWORDS = {
+    "AVOID_HEAVY_CARRY": ("무거운", "운반", "들기", "배송"),
+    "AVOID_REPEAT_HAND": ("반복", "손작업", "수작업"),
+    "AVOID_SERVICE": ("대인", "응대", "고객", "서비스"),
+    "AVOID_OUTDOOR": ("야외", "외부", "옥외", "공원"),
+    "AVOID_LONG_TRAVEL": ("장거리", "장시간 이동"),
+}
+
+
+def _avoided_task(senior: dict[str, Any], job: dict[str, Any]) -> str | None:
+    job_text = _text(_value(job, "title", "description", "tasks")).upper()
+    if not job_text:
+        return None
+    answers = _answers(senior)
+    for code, keywords in AVOIDED_TASK_KEYWORDS.items():
+        if _as_bool(answers.get(code)) is True and any(
+            keyword.upper() in job_text for keyword in keywords
+        ):
+            return code
+    return None
+
+
 def _minutes(value: Any) -> int | None:
     if isinstance(value, (int, float)):
         return int(value)
@@ -93,9 +123,12 @@ def _accessibility_check(
     """
     route_mode = str(_value(route, "routeMode") or "").upper()
     route_value = _value(route, feature)
-    # A car route does not use the pedestrian network. Missing pedestrian
-    # accessibility metadata is therefore not an unknown constraint for CAR.
-    if route_mode == "CAR" and route_value is None:
+    # Transit stations are treated as having an accessible alternative to
+    # stairs (for example elevators or escalators) for this MVP policy. The
+    # route provider's missing transfer-level accessibility data therefore
+    # must not turn a transit route into REVIEW. Walking routes are checked
+    # with ORS metadata; car routes do not use the pedestrian network.
+    if route_mode in {"TRANSIT", "CAR"}:
         return None
     if not isinstance(route_value, bool):
         return "REVIEW", answer_code
@@ -166,8 +199,8 @@ def _commute(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str, str, dic
 
     modes = _as_set(_value(senior, "commuteModes"))
     if not modes:
-        return "REVIEW", "COMMUTE_MODE", {
-            "result": "REVIEW",
+        return "INFEASIBLE", "COMMUTE_MODE", {
+            "result": "INFEASIBLE",
             "reasonCode": "COMMUTE_MODE",
         }
 
@@ -219,7 +252,15 @@ def _commute(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str, str, dic
                 pending = next(check for check in accessibility_checks if check["status"] == "REVIEW")
                 route_checks.append({"status": "REVIEW", "reasonCode": pending["reasonCode"]})
                 continue
-            route_checks.append({"status": "FEASIBLE", "routeMode": _value(route, "routeMode")})
+            route_checks.append({
+                "status": "FEASIBLE",
+                "routeMode": _value(route, "routeMode"),
+                "durationMinutes": estimated,
+                "longestWalkMinutes": walk_minutes,
+                "transfers": _value(route, "transfers", "transferCount"),
+                "stairs": _value(route, "stairs"),
+                "slope": _value(route, "slope"),
+            })
         except (TypeError, ValueError):
             route_checks.append({"status": "REVIEW", "reasonCode": "COMMUTE_DATA"})
 
@@ -317,6 +358,9 @@ def evaluate_pair(
         return PairEvaluation("INFEASIBLE", unmet=["PROGRAM_TYPE"])
     if _value(job, "status") and _value(job, "status") != "OPEN":
         return PairEvaluation("INFEASIBLE", unmet=["JOB_NOT_OPEN"])
+    avoided_task = _avoided_task(senior, job)
+    if avoided_task:
+        return PairEvaluation("INFEASIBLE", unmet=[avoided_task])
     application_status = _value(senior, "applicationStatus")
     if application_status and application_status != "SELECTED":
         return PairEvaluation("INFEASIBLE", unmet=["SENIOR_NOT_SELECTED"])

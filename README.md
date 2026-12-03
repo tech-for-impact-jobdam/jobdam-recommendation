@@ -7,7 +7,7 @@ FastAPI 기반의 매칭 계산 서비스입니다. 대상 조회와 결과 저�
 
 ## 매칭 계산 API
 
-현재는 외부 모델·지도 API 없이 재현 가능한 MVP 계산기를 제공합니다.
+필수조건·최적화는 서비스 내부에서 수행하고, 통근 경로는 BE가 전달한 정규화 결과를 사용합니다. 역량 적합도는 `OPENAI_API_KEY`가 있으면 외부 Embedding 모델을 사용하며, 키가 없을 때는 fallback으로 동작합니다.
 
 - `POST /matching/check`: 모든 시니어–일자리 조합의 필수조건 판정과 적합도 반환
 - `POST /matching/optimize`: 정원·제외 조합을 반영한 전역 배정 결과 반환
@@ -29,9 +29,13 @@ BE는 `seniors[].values`와 `jobs[].values`에 DB에서 읽은 정규화 데이�
 
 필수조건 판정은 `FEASIBLE`, `REVIEW`, `INFEASIBLE`로 구분합니다. 통근 경로·필수 응답처럼 판단에 필요한 정보가 없으면 임의로 탈락시키지 않고 `REVIEW`로 반환합니다. `OPTIMIZE`는 `FEASIBLE` 조합만 사용합니다.
 
-계단·경사 조건도 같은 원칙을 따릅니다. 도보·대중교통 경로에서 `stairs` 또는 `slope`가 `true`이고 시니어가 해당 이동을 할 수 없으면 `INFEASIBLE`, 값이 `null`이면 `REVIEW`입니다. `false`는 해당 요소가 확인되지 않음을 뜻하므로 통과합니다. 자동차 경로는 보행 경로가 아니므로 계단·경사 정보가 `null`이어도 해당 조건으로 `REVIEW`하지 않습니다.
+역량 적합도는 `OPENAI_API_KEY`가 설정된 경우 `text-embedding-3-small` Embedding cosine similarity를 사용합니다. 키가 없거나 Embedding 호출에 실패하면 테스트·개발을 위해 token overlap fallback을 사용하며, 결과 detail에 사용 방식을 기록합니다. 운영에서는 Embedding 사용 여부를 확인해야 합니다.
 
-적합도는 현재 `skill 0.40`, `preference 0.25`, `commute 0.25`, `environment 0.10` 가중치를 사용합니다. 경험–직무 의미 유사도는 임베딩 연동 전까지 토큰 겹침 기반으로 계산하며, 응답의 `detail.score.evidence`에 근거를 남깁니다.
+Embedding만 별도로 평가하려면 `python -m app.embedding_evaluation`을 실행합니다. 현재 포함된 데이터는 동작 확인용 smoke 데이터이며, 실제 임계값을 정하기 전에는 사람의 적합·부적합 라벨이 붙은 익명화 데이터로 교체해야 합니다. 평가는 token overlap 대비 정확도, 양성·음성 평균 점수, 같은 직무 내 양성 조합의 순위 우세율(pairwise accuracy), 응답시간을 출력합니다.
+
+계단·경사 조건은 실제 `WALK` 경로에 대해 적용합니다. `stairs` 또는 `slope`가 `true`이고 시니어가 해당 이동을 할 수 없으면 `INFEASIBLE`, 도보 경로의 값이 `null`이면 `REVIEW`입니다. `TRANSIT`은 환승 구간의 계단·경사 정보가 없어도 `REVIEW`하지 않으며, `CAR`도 보행 경로가 아니므로 해당 조건을 적용하지 않습니다.
+
+적합도는 현재 `skill 0.40`, `preference 0.25`, `commute 0.25`, `environment 0.10` 가중치를 사용합니다. 경험–직무 의미 유사도는 Embedding cosine similarity를 우선 사용하고, 키 미설정·호출 실패 시에만 token overlap으로 대체합니다. 통근 점수는 필수조건을 통과한 경로 중 시간·보행·환승 부담·지역 선호를 함께 계산하며, 응답의 `detail.score.evidence`에 근거를 남깁니다.
 
 ## 로컬 실행 (Windows)
 

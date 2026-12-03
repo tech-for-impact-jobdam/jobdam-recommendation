@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any, Literal
 
 from fastapi import APIRouter
@@ -81,14 +82,18 @@ def excluded_pairs(request: MatchingRequest) -> set[tuple[int, int]]:
     return {(pair.seniorId, pair.jobId) for pair in request.excludedPairs}
 
 
-def make_candidate(
+async def make_candidate(
     request: MatchingRequest,
     senior: SeniorInput,
     job: JobInput,
     excluded: bool,
 ) -> CandidateOutput:
     evaluation = evaluate_pair(senior.values, job.values, excluded=excluded)
-    fit_score, score_detail = score_pair(senior.values, job.values)
+    fit_score, score_detail = (
+        await score_pair(senior.values, job.values)
+        if evaluation.feasibility == "FEASIBLE"
+        else (None, {})
+    )
     return CandidateOutput(
         candidateId=candidate_id(request.runId, senior.id, job.id),
         runId=request.runId,
@@ -112,11 +117,13 @@ def make_candidate(
 async def check(request: MatchingRequest) -> CheckResponse:
     """Return feasibility and fit information for every requested pair."""
     excluded = excluded_pairs(request)
-    candidates = [
-        make_candidate(request, senior, job, (senior.id, job.id) in excluded)
-        for senior in request.seniors
-        for job in request.jobs
-    ]
+    candidates = await asyncio.gather(
+        *(
+            make_candidate(request, senior, job, (senior.id, job.id) in excluded)
+            for senior in request.seniors
+            for job in request.jobs
+        )
+    )
     return CheckResponse(
         runId=request.runId,
         recruitmentId=request.recruitmentId,
@@ -140,7 +147,7 @@ async def optimize(request: MatchingRequest) -> OptimizeResponse:
             fitScore=row["fitScore"],
             detail=row["detail"],
         )
-        for row in optimize_pairs(
+        for row in await optimize_pairs(
             [item.model_dump() for item in request.seniors],
             [item.model_dump() for item in request.jobs],
             excluded_pairs(request),

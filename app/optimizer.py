@@ -95,7 +95,7 @@ def _utility(
     )
 
 
-def optimize_pairs(
+async def optimize_pairs(
     seniors: list[dict[str, Any]],
     jobs: list[dict[str, Any]],
     excluded_pairs: set[tuple[int, int]],
@@ -139,7 +139,7 @@ def optimize_pairs(
             evaluations.setdefault(senior_id, []).append((job_id, evaluation))
             if evaluation.feasibility != "FEASIBLE":
                 continue
-            fit_score, score_detail = score_pair(senior_values, job_values)
+            fit_score, score_detail = await score_pair(senior_values, job_values)
             edge_index = len(graph[senior_start + senior_index])
             _add_edge(
                 graph,
