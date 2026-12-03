@@ -163,7 +163,12 @@ def _commute(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str, str, dic
         if not isinstance(route, dict):
             continue
         estimated = _value(route, "durationMinutes", "commuteMinutes")
-        walk_minutes = _value(route, "totalWalkMinutes", "walkMinutes")
+        walk_minutes = _value(
+            route,
+            "longestWalkMinutes",
+            "totalWalkMinutes",
+            "walkMinutes",
+        )
         if estimated is None or maximum is None:
             route_checks.append({"status": "REVIEW", "reasonCode": "COMMUTE_DATA"})
             continue
