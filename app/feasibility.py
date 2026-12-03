@@ -109,6 +109,18 @@ def _schedule(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str | None, 
     return None, None
 
 
+def _region(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str | None, str | None]:
+    if _value(senior, "regionAny") is True:
+        return None, None
+    senior_regions = _value(senior, "regionIds")
+    job_region = _value(job, "regionId")
+    if job_region is None or not isinstance(senior_regions, (list, tuple, set)):
+        return None, None
+    if senior_regions and job_region not in senior_regions:
+        return "INFEASIBLE", "REGION"
+    return None, None
+
+
 def _commute(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
     work_mode = _value(job, "workMode")
     constraint = _answer(senior, "COMMUTE_CONSTRAINT", "commuteConstraint")
@@ -250,6 +262,9 @@ def evaluate_pair(
 
     reasons: list[str] = []
     to_check: list[str] = []
+    region_state, region_code = _region(senior, job)
+    if region_state == "INFEASIBLE":
+        return PairEvaluation("INFEASIBLE", unmet=[region_code or "REGION"])
     schedule_state, schedule_code = _schedule(senior, job)
     if schedule_state == "INFEASIBLE":
         return PairEvaluation("INFEASIBLE", unmet=[schedule_code or "WORK_SCHEDULE"])
