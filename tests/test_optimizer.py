@@ -3,8 +3,8 @@ from app.optimizer import optimize_pairs
 
 def test_optimizer_maximizes_assignment_count_before_individual_score():
     seniors = [
-        {"id": 1, "values": {"experiences": [{"id": 1, "title": "A"}], "answers": {"COMMUTE_MAX_TIME": 60}}},
-        {"id": 2, "values": {"experiences": [{"id": 2, "title": "B"}], "answers": {"COMMUTE_MAX_TIME": 60}}},
+        {"id": 1, "values": {"experiences": [{"id": 1, "title": "A"}], "answers": {"COMMUTE_MAX_TIME": 60}, "commuteModes": ["TRANSIT"]}},
+        {"id": 2, "values": {"experiences": [{"id": 2, "title": "B"}], "answers": {"COMMUTE_MAX_TIME": 60}, "commuteModes": ["TRANSIT"]}},
     ]
     jobs = [
         {"id": 10, "values": {"status": "OPEN", "capacity": 1, "title": "A", "commuteMinutes": 20}},
@@ -15,7 +15,7 @@ def test_optimizer_maximizes_assignment_count_before_individual_score():
 
 
 def test_optimizer_honors_capacity_and_exclusions():
-    seniors = [{"id": 1, "values": {"programType": "PUBLIC_SERVICE", "answers": {"COMMUTE_MAX_TIME": 60}}}]
+    seniors = [{"id": 1, "values": {"programType": "PUBLIC_SERVICE", "answers": {"COMMUTE_MAX_TIME": 60}, "commuteModes": ["TRANSIT"]}}]
     jobs = [{"id": 10, "values": {"programType": "PUBLIC_SERVICE", "status": "OPEN", "capacity": 1, "commuteMinutes": 20}}]
     results = optimize_pairs(seniors, jobs, {(1, 10)})
     assert results[0]["outcome"] == "UNASSIGNED"

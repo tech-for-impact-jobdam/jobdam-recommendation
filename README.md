@@ -21,11 +21,11 @@ BE는 `seniors[].values`와 `jobs[].values`에 DB에서 읽은 정규화 데이�
 | 입력 | 주요 필드 | 용도 |
 | --- | --- | --- |
 | 시니어 | `programType`, `applicationStatus`, `seniorSelection` | 사업 유형·선발 상태·우선순위 |
-| 시니어 | `answers`, `experiences` | 필수조건·통근·경험 기반 점수 |
+| 시니어 | `answers`, `experiences`, `commuteModes` | 필수조건·통근·경험 기반 점수. 허용 교통수단이 없거나 provider 결과가 없으면 `REVIEW` |
 | 시니어 | `preferredTasks`, `avoidedTasks`, `environmentPreferences` | 선호·근무환경 점수 |
 | 일자리 | `programType`, `status`, `capacity`, `remainingCapacity` | 대상 유효성·정원 |
 | 일자리 | `requirements`, `tasks`, `environment` | 필수조건·직무·환경 비교 |
-| 일자리 | `commuteMinutes` | 캐시된 통근 결과 기반 점수 |
+| 일자리 | `commuteMinutes`, `regionId` | 캐시된 통근 결과와 선호 지역 기반 점수 |
 
 필수조건 판정은 `FEASIBLE`, `REVIEW`, `INFEASIBLE`로 구분합니다. 통근 경로·필수 응답처럼 판단에 필요한 정보가 없으면 임의로 탈락시키지 않고 `REVIEW`로 반환합니다. `OPTIMIZE`는 `FEASIBLE` 조합만 사용합니다.
 

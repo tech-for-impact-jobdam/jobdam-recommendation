@@ -12,7 +12,11 @@ def test_program_type_mismatch_is_infeasible():
 
 def test_missing_route_data_is_review_not_infeasible():
     result = evaluate_pair(
-        {"address": "서울시 중구", "answers": {"COMMUTE_CONSTRAINT": False}},
+        {
+            "address": "서울시 중구",
+            "commuteModes": ["TRANSIT"],
+            "answers": {"COMMUTE_CONSTRAINT": False},
+        },
         {"status": "OPEN", "address": "서울시 종로구"},
     )
     assert result.feasibility == "REVIEW"
@@ -26,6 +30,19 @@ def test_commute_constraint_blocks_onsite_job():
     )
     assert result.feasibility == "INFEASIBLE"
     assert result.unmet == ["COMMUTE_CONSTRAINT"]
+
+
+def test_preferred_region_does_not_make_pair_infeasible():
+    result = evaluate_pair(
+        {
+            "regionIds": [1],
+            "commuteModes": ["TRANSIT"],
+            "answers": {"COMMUTE_CONSTRAINT": False},
+        },
+        {"status": "OPEN", "regionId": 2},
+    )
+    assert result.feasibility == "REVIEW"
+    assert "REGION" not in result.unmet
 
 
 def test_required_requirement_mismatch_is_infeasible():

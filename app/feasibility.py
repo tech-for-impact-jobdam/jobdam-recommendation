@@ -110,14 +110,8 @@ def _schedule(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str | None, 
 
 
 def _region(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str | None, str | None]:
-    if _value(senior, "regionAny") is True:
-        return None, None
-    senior_regions = _value(senior, "regionIds")
-    job_region = _value(job, "regionId")
-    if job_region is None or not isinstance(senior_regions, (list, tuple, set)):
-        return None, None
-    if senior_regions and job_region not in senior_regions:
-        return "INFEASIBLE", "REGION"
+    # senior_region stores a preferred work area, not a hard exclusion.
+    # Region preference is included in the fit score instead.
     return None, None
 
 
@@ -143,6 +137,13 @@ def _commute(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str, str, dic
             "reasonCode": "COMMUTE_CONSTRAINT",
         }
 
+    modes = _as_set(_value(senior, "commuteModes"))
+    if not modes:
+        return "REVIEW", "COMMUTE_MODE", {
+            "result": "REVIEW",
+            "reasonCode": "COMMUTE_MODE",
+        }
+
     per_job = _value(senior, "commuteByJobId")
     per_job_result = per_job.get(str(_value(job, "id"))) if isinstance(per_job, dict) else None
     estimated = _value(job, "commuteMinutes", "estimatedCommuteMinutes")
@@ -151,6 +152,26 @@ def _commute(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str, str, dic
     if estimated is None:
         estimated = _value(senior, "commuteMinutes", "estimatedCommuteMinutes")
     maximum = _answer(senior, "COMMUTE_MAX_TIME", "maxCommuteMinutes")
+    walk_limit = _answer(senior, "WALK_DURATION", "maxWalkMinutes")
+    walk_minutes = (
+        _value(per_job_result, "totalWalkMinutes", "walkMinutes")
+        if isinstance(per_job_result, dict)
+        else None
+    )
+    if walk_minutes is not None and walk_limit is not None:
+        try:
+            if float(walk_minutes) > float(walk_limit):
+                return "INFEASIBLE", "WALK_DURATION", {
+                    "result": "INFEASIBLE",
+                    "reasonCode": "WALK_DURATION",
+                    "totalWalkMinutes": walk_minutes,
+                    "maxWalkMinutes": walk_limit,
+                }
+        except (TypeError, ValueError):
+            return "REVIEW", "COMMUTE_DATA", {
+                "result": "REVIEW",
+                "reasonCode": "COMMUTE_DATA",
+            }
     if estimated is not None and maximum is not None:
         try:
             if float(estimated) > float(maximum):

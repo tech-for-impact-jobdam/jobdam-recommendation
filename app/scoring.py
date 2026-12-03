@@ -115,11 +115,28 @@ def _commute_score(senior: dict[str, Any], job: dict[str, Any]) -> tuple[float, 
     if minutes is None:
         minutes = _value(senior, "commuteMinutes", "estimatedCommuteMinutes")
     maximum = _answer(senior, "COMMUTE_MAX_TIME", "maxCommuteMinutes")
+    senior_regions = _value(senior, "regionIds") or []
+    job_region = _value(job, "regionId")
+    region_preference = 0.5
+    if _value(senior, "regionAny") is True:
+        region_preference = 1.0
+    elif job_region is not None and senior_regions:
+        region_preference = 1.0 if any(str(item) == str(job_region) for item in senior_regions) else 0.0
     if minutes is None or maximum is None:
-        return 0.5, {"status": "MISSING_DATA"}
+        return region_preference, {
+            "status": "MISSING_DATA",
+            "regionPreference": region_preference,
+        }
     try:
-        score = max(0.0, min(1.0, 1 - float(minutes) / float(maximum)))
-        return score, {"status": "CALCULATED", "durationMinutes": minutes, "maxMinutes": maximum}
+        time_score = max(0.0, min(1.0, 1 - float(minutes) / float(maximum)))
+        score = 0.8 * time_score + 0.2 * region_preference
+        return score, {
+            "status": "CALCULATED",
+            "durationMinutes": minutes,
+            "maxMinutes": maximum,
+            "timeScore": time_score,
+            "regionPreference": region_preference,
+        }
     except (TypeError, ValueError, ZeroDivisionError):
         return 0.5, {"status": "INVALID_DATA"}
 
