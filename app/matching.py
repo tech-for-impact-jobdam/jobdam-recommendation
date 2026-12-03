@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from .feasibility import evaluate_pair
+from .optimizer import optimize_pairs
 from .scoring import score_pair
 
 router = APIRouter(prefix="/matching", tags=["matching"])
@@ -131,32 +132,28 @@ async def check(request: MatchingRequest) -> CheckResponse:
 
 @router.post("/optimize", response_model=OptimizeResponse)
 async def optimize(request: MatchingRequest) -> OptimizeResponse:
-    """최적화 API의 mock 응답을 반환한다."""
-    excluded = excluded_pairs(request)
-    results: list[ResultOutput] = []
-    for index, senior in enumerate(request.seniors):
-        job = request.jobs[index % len(request.jobs)]
-        pair = (senior.id, job.id)
-        assigned = pair not in excluded
-        results.append(
-            ResultOutput(
-                resultId=request.runId * 1_000 + senior.id,
-                runId=request.runId,
-                seniorId=senior.id,
-                jobId=job.id if assigned else None,
-                outcome="ASSIGNED" if assigned else "UNASSIGNED",
-                fitScore=85.0 if assigned else None,
-                detail={
-                    "reasons": ["mock response"],
-                    "unmatchedReason": "excluded pair" if not assigned else None,
-                },
-            )
+    """Return a capacity-aware global matching result."""
+    results = [
+        ResultOutput(
+            resultId=request.runId * 1_000 + row["seniorId"],
+            runId=request.runId,
+            seniorId=row["seniorId"],
+            jobId=row["jobId"],
+            outcome=row["outcome"],
+            fitScore=row["fitScore"],
+            detail=row["detail"],
         )
+        for row in optimize_pairs(
+            [item.model_dump() for item in request.seniors],
+            [item.model_dump() for item in request.jobs],
+            excluded_pairs(request),
+        )
+    ]
     return OptimizeResponse(
         runId=request.runId,
         recruitmentId=request.recruitmentId,
         operation="OPTIMIZE",
         mock=True,
-        algorithmVersion=MOCK_ALGORITHM_VERSION,
+        algorithmVersion="mvp-v1",
         results=results,
     )
