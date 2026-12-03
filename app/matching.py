@@ -4,6 +4,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from .feasibility import evaluate_pair
+from .scoring import score_pair
 
 router = APIRouter(prefix="/matching", tags=["matching"])
 
@@ -89,13 +90,14 @@ def make_candidate(
     excluded: bool,
 ) -> CandidateOutput:
     evaluation = evaluate_pair(senior.values, job.values, excluded=excluded)
+    fit_score, score_detail = score_pair(senior.values, job.values)
     return CandidateOutput(
         candidateId=candidate_id(request.runId, senior_id, job_id),
         runId=request.runId,
         seniorId=senior_id,
         jobId=job_id,
         feasibility=evaluation.feasibility,
-        fitScore=None,
+        fitScore=fit_score if evaluation.feasibility == "FEASIBLE" else None,
         isExcluded=excluded,
         exclusionReason="OTHER" if excluded else None,
         detail={
@@ -103,6 +105,7 @@ def make_candidate(
             "unmet": evaluation.unmet,
             "toCheck": evaluation.to_check,
             "commute": evaluation.commute,
+            "score": score_detail,
         },
     )
 

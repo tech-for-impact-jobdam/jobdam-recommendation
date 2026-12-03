@@ -1,0 +1,145 @@
+"""MVP fit scoring.
+
+The production design leaves room for embeddings and a calibrated model. Until
+that dependency is available, this module uses deterministic text overlap and
+structured signals. Scores are normalized to 0..1 and are therefore easy to
+replace with an embedding-backed implementation later.
+"""
+
+import re
+from typing import Any
+
+from .feasibility import _answer, _value
+
+
+WEIGHTS = {
+    "skill": 0.40,
+    "preference": 0.25,
+    "commute": 0.25,
+    "environment": 0.10,
+}
+
+
+def _tokens(value: Any) -> set[str]:
+    if value is None:
+        return set()
+    text = str(value).upper()
+    words = set(re.findall(r"[0-9A-Z가-힣]+", text))
+    # A small character n-gram fallback helps Korean phrases match when the
+    # same concept is written with different spacing.
+    for word in list(words):
+        if len(word) > 1 and not word.isascii():
+            words.update(word[index : index + 2] for index in range(len(word) - 1))
+    return words
+
+
+def _text(value: Any) -> str:
+    if isinstance(value, dict):
+        return " ".join(_text(item) for item in value.values())
+    if isinstance(value, (list, tuple, set)):
+        return " ".join(_text(item) for item in value)
+    return "" if value is None else str(value)
+
+
+def _experience_texts(senior: dict[str, Any]) -> list[tuple[Any, str]]:
+    experiences = _value(senior, "experiences", "experienceItems")
+    if not isinstance(experiences, list):
+        return []
+    result: list[tuple[Any, str]] = []
+    for experience in experiences:
+        if not isinstance(experience, dict):
+            continue
+        text = _text(
+            {
+                "title": _value(experience, "title"),
+                "description": _value(experience, "description"),
+                "skills": _value(experience, "skills"),
+            }
+        )
+        result.append((_value(experience, "id", "experienceId"), text))
+    return result
+
+
+def _job_tasks(job: dict[str, Any]) -> list[str]:
+    tasks = _value(job, "tasks", "jobTasks")
+    if isinstance(tasks, list):
+        return [_text(task) for task in tasks if _text(task)]
+    description = _text(_value(job, "description", "title"))
+    return [description] if description else []
+
+
+def _overlap(left: Any, right: Any) -> float | None:
+    left_tokens = _tokens(left)
+    right_tokens = _tokens(right)
+    if not left_tokens or not right_tokens:
+        return None
+    return len(left_tokens & right_tokens) / len(right_tokens)
+
+
+def _skill_score(senior: dict[str, Any], job: dict[str, Any]) -> tuple[float, dict[str, Any]]:
+    experiences = _experience_texts(senior)
+    tasks = _job_tasks(job)
+    if not experiences or not tasks:
+        return 0.5, {"status": "MISSING_DATA", "matchedExperiences": []}
+    matched: list[dict[str, Any]] = []
+    scores: list[float] = []
+    for task in tasks:
+        candidates = [(_overlap(text, task) or 0.0, experience_id) for experience_id, text in experiences]
+        best_score, best_id = max(candidates, key=lambda item: (item[0], str(item[1])))
+        scores.append(best_score)
+        matched.append({"task": task, "experienceId": best_id, "score": round(best_score, 4)})
+    return sum(scores) / len(scores), {"status": "CALCULATED", "matchedExperiences": matched}
+
+
+def _preference_score(senior: dict[str, Any], job: dict[str, Any]) -> tuple[float, dict[str, Any]]:
+    job_text = _text(_value(job, "title", "description", "tasks"))
+    preferred = _value(senior, "preferredTasks", "preferred_tasks") or _answer(senior, "PREFERRED_TASKS")
+    avoided = _value(senior, "avoidedTasks", "avoided_tasks") or _answer(senior, "AVOIDED_TASKS")
+    positive = _overlap(preferred, job_text) if preferred else None
+    negative = _overlap(avoided, job_text) if avoided else None
+    score = 0.5 if positive is None else 0.5 + 0.5 * positive
+    if negative is not None:
+        score = max(0.0, score - 0.5 * negative)
+    interests = _value(senior, "interestedJobIds", "jobInterestIds") or []
+    if _value(job, "id") in interests:
+        score = min(1.0, score + 0.25)
+    return score, {"preferredMatch": positive, "avoidedMatch": negative, "interested": _value(job, "id") in interests}
+
+
+def _commute_score(senior: dict[str, Any], job: dict[str, Any]) -> tuple[float, dict[str, Any]]:
+    minutes = _value(job, "commuteMinutes", "estimatedCommuteMinutes")
+    if minutes is None:
+        minutes = _value(senior, "commuteMinutes", "estimatedCommuteMinutes")
+    maximum = _answer(senior, "COMMUTE_MAX_TIME", "maxCommuteMinutes")
+    if minutes is None or maximum is None:
+        return 0.5, {"status": "MISSING_DATA"}
+    try:
+        score = max(0.0, min(1.0, 1 - float(minutes) / float(maximum)))
+        return score, {"status": "CALCULATED", "durationMinutes": minutes, "maxMinutes": maximum}
+    except (TypeError, ValueError, ZeroDivisionError):
+        return 0.5, {"status": "INVALID_DATA"}
+
+
+def _environment_score(senior: dict[str, Any], job: dict[str, Any]) -> tuple[float, dict[str, Any]]:
+    preferences = _value(senior, "environmentPreferences", "environment_preferences") or {}
+    environment = _value(job, "environment", "workEnvironment") or {}
+    if not isinstance(preferences, dict) or not isinstance(environment, dict):
+        return 0.5, {"status": "MISSING_DATA"}
+    comparisons = [key for key in preferences if key in environment]
+    if not comparisons:
+        return 0.5, {"status": "MISSING_DATA"}
+    matches = sum(preferences[key] == environment[key] for key in comparisons)
+    return matches / len(comparisons), {"status": "CALCULATED", "matched": matches, "compared": len(comparisons)}
+
+
+def score_pair(senior: dict[str, Any], job: dict[str, Any]) -> tuple[float, dict[str, Any]]:
+    components = {
+        "skill": _skill_score(senior, job),
+        "preference": _preference_score(senior, job),
+        "commute": _commute_score(senior, job),
+        "environment": _environment_score(senior, job),
+    }
+    score = 100 * sum(WEIGHTS[name] * value[0] for name, value in components.items())
+    breakdown = {name: round(value[0] * 100, 2) for name, value in components.items()}
+    detail = {"weights": WEIGHTS, "breakdown": breakdown, "evidence": {name: value[1] for name, value in components.items()}}
+    return round(score, 2), detail
