@@ -45,6 +45,25 @@ def test_preferred_region_does_not_make_pair_infeasible():
     assert "REGION" not in result.unmet
 
 
+def test_any_route_that_meets_commute_conditions_is_feasible():
+    result = evaluate_pair(
+        {
+            "commuteModes": ["TRANSIT", "CAR"],
+            "answers": {"COMMUTE_CONSTRAINT": False, "COMMUTE_MAX_TIME": 60},
+            "commuteByJobId": {
+                "31": {
+                    "routes": [
+                        {"routeMode": "TRANSIT", "durationMinutes": 80},
+                        {"routeMode": "CAR", "durationMinutes": 40},
+                    ]
+                }
+            },
+        },
+        {"id": 31, "status": "OPEN"},
+    )
+    assert result.feasibility == "FEASIBLE"
+
+
 def test_required_requirement_mismatch_is_infeasible():
     result = evaluate_pair(
         {"answers": {"CARRY_WEIGHT": 2}},

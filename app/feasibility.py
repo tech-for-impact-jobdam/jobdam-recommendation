@@ -144,54 +144,57 @@ def _commute(senior: dict[str, Any], job: dict[str, Any]) -> tuple[str, str, dic
             "reasonCode": "COMMUTE_MODE",
         }
 
-    per_job = _value(senior, "commuteByJobId")
-    per_job_result = per_job.get(str(_value(job, "id"))) if isinstance(per_job, dict) else None
-    estimated = _value(job, "commuteMinutes", "estimatedCommuteMinutes")
-    if isinstance(per_job_result, dict):
-        estimated = _value(per_job_result, "durationMinutes", "commuteMinutes")
-    if estimated is None:
-        estimated = _value(senior, "commuteMinutes", "estimatedCommuteMinutes")
     maximum = _answer(senior, "COMMUTE_MAX_TIME", "maxCommuteMinutes")
     walk_limit = _answer(senior, "WALK_DURATION", "maxWalkMinutes")
-    walk_minutes = (
-        _value(per_job_result, "totalWalkMinutes", "walkMinutes")
-        if isinstance(per_job_result, dict)
-        else None
-    )
-    if walk_minutes is not None and walk_limit is not None:
-        try:
-            if float(walk_minutes) > float(walk_limit):
-                return "INFEASIBLE", "WALK_DURATION", {
-                    "result": "INFEASIBLE",
-                    "reasonCode": "WALK_DURATION",
-                    "totalWalkMinutes": walk_minutes,
-                    "maxWalkMinutes": walk_limit,
-                }
-        except (TypeError, ValueError):
-            return "REVIEW", "COMMUTE_DATA", {
-                "result": "REVIEW",
-                "reasonCode": "COMMUTE_DATA",
-            }
-    if estimated is not None and maximum is not None:
+    per_job = _value(senior, "commuteByJobId")
+    per_job_result = per_job.get(str(_value(job, "id"))) if isinstance(per_job, dict) else None
+    if not isinstance(per_job_result, dict):
+        estimated = _value(job, "commuteMinutes", "estimatedCommuteMinutes")
+        if estimated is None:
+            estimated = _value(senior, "commuteMinutes", "estimatedCommuteMinutes")
+        routes = [{"durationMinutes": estimated}] if estimated is not None else []
+    else:
+        routes = _value(per_job_result, "routes")
+        if not isinstance(routes, list) or not routes:
+            routes = [per_job_result]
+
+    route_checks: list[dict[str, Any]] = []
+    for route in routes:
+        if not isinstance(route, dict):
+            continue
+        estimated = _value(route, "durationMinutes", "commuteMinutes")
+        walk_minutes = _value(route, "totalWalkMinutes", "walkMinutes")
+        if estimated is None or maximum is None:
+            route_checks.append({"status": "REVIEW", "reasonCode": "COMMUTE_DATA"})
+            continue
         try:
             if float(estimated) > float(maximum):
-                return "INFEASIBLE", "COMMUTE_MAX_TIME", {
-                    "result": "INFEASIBLE",
-                    "reasonCode": "COMMUTE_MAX_TIME",
-                    "durationMinutes": estimated,
-                    "maxMinutes": maximum,
-                }
+                route_checks.append({"status": "INFEASIBLE", "reasonCode": "COMMUTE_MAX_TIME", "durationMinutes": estimated})
+                continue
+            if walk_minutes is not None and walk_limit is not None and float(walk_minutes) > float(walk_limit):
+                route_checks.append({"status": "INFEASIBLE", "reasonCode": "WALK_DURATION", "totalWalkMinutes": walk_minutes})
+                continue
+            route_checks.append({"status": "FEASIBLE", "routeMode": _value(route, "routeMode")})
         except (TypeError, ValueError):
-            return "REVIEW", "COMMUTE_DATA", {
-                "result": "REVIEW",
-                "reasonCode": "COMMUTE_DATA",
-            }
-    elif work_mode in ONSITE_WORK_MODES:
+            route_checks.append({"status": "REVIEW", "reasonCode": "COMMUTE_DATA"})
+
+    if any(check["status"] == "FEASIBLE" for check in route_checks):
+        return "FEASIBLE", "COMMUTE_OK", {
+            "result": "FEASIBLE",
+            "routes": route_checks,
+        }
+    if any(check["status"] == "REVIEW" for check in route_checks) or not route_checks:
         return "REVIEW", "COMMUTE_DATA", {
             "result": "REVIEW",
             "reasonCode": "COMMUTE_DATA",
+            "routes": route_checks,
         }
-    return "FEASIBLE", "COMMUTE_OK", {"result": "FEASIBLE"}
+    reason = str(route_checks[0].get("reasonCode") or "COMMUTE_DATA")
+    return "INFEASIBLE", reason, {
+        "result": "INFEASIBLE",
+        "reasonCode": reason,
+        "routes": route_checks,
+    }
 
 
 def _compare(actual: Any, required: Any, rule: str) -> bool | None:

@@ -13,10 +13,11 @@ from .feasibility import evaluate_pair
 from .scoring import score_pair
 
 
-ASSIGNMENT_BONUS = 10**12
-SELECTION_WEIGHT = 10**6
-FIT_WEIGHT = 100
-BASE_COST = ASSIGNMENT_BONUS + 10**11
+ASSIGNMENT_BONUS = 10**15
+SELECTION_WEIGHT = 10**18
+FIT_WEIGHT = 10**7
+COMMUTE_WEIGHT = 100
+BASE_COST = ASSIGNMENT_BONUS + 10**21
 
 
 class Edge:
@@ -53,10 +54,45 @@ def _capacity(job: dict[str, Any]) -> int:
         return 0
 
 
-def _utility(senior: dict[str, Any], fit_score: float) -> int:
-    # The assignment term dominates any possible selection/fit sum. The
-    # deterministic IDs are handled by graph insertion order and final sort.
-    return ASSIGNMENT_BONUS + _selection(senior) * SELECTION_WEIGHT + round(fit_score * FIT_WEIGHT)
+def _commute_minutes(senior: dict[str, Any], job: dict[str, Any]) -> float:
+    per_job = senior.get("commuteByJobId")
+    result = per_job.get(str(job.get("id"))) if isinstance(per_job, dict) else None
+    routes = result.get("routes") if isinstance(result, dict) else None
+    if isinstance(routes, list):
+        durations = [
+            route.get("durationMinutes")
+            for route in routes
+            if isinstance(route, dict) and route.get("durationMinutes") is not None
+        ]
+        if durations:
+            return min(float(value) for value in durations)
+    value = result.get("durationMinutes") if isinstance(result, dict) else None
+    if value is None:
+        value = job.get("commuteMinutes", job.get("estimatedCommuteMinutes"))
+    try:
+        return max(0.0, float(value)) if value is not None else 10_000.0
+    except (TypeError, ValueError):
+        return 10_000.0
+
+
+def _utility(
+    senior: dict[str, Any],
+    job: dict[str, Any],
+    fit_score: float,
+    senior_rank: int,
+    job_rank: int,
+) -> int:
+    # Lexicographic approximation: cardinality > selection > fit > commute.
+    # IDs provide a stable final preference when the preceding terms tie.
+    commute_bonus = max(0, 10_000 - round(_commute_minutes(senior, job)))
+    tie_bonus = -senior_rank * 1_000 - job_rank
+    return (
+        ASSIGNMENT_BONUS
+        + _selection(senior) * SELECTION_WEIGHT
+        + round(fit_score * FIT_WEIGHT) * 10_000
+        + commute_bonus * COMMUTE_WEIGHT
+        + tie_bonus
+    )
 
 
 def optimize_pairs(
@@ -80,21 +116,44 @@ def optimize_pairs(
     _add_edge(graph, dummy_job, sink, senior_count, 0)
 
     edge_lookup: dict[tuple[int, int], tuple[int, int, float, dict[str, Any]]] = {}
+    evaluations: dict[int, list[tuple[int, Any]]] = {}
+    senior_ranks = {
+        int(senior["id"]): rank
+        for rank, senior in enumerate(sorted(seniors, key=lambda item: int(item["id"])))
+    }
+    job_ranks = {
+        int(job["id"]): rank
+        for rank, job in enumerate(sorted(jobs, key=lambda item: int(item["id"])))
+    }
     for senior_index, senior in enumerate(seniors):
         senior_id = int(senior["id"])
         for job_index, job in enumerate(jobs):
             job_id = int(job["id"])
-            evaluation = evaluate_pair(senior.get("values", senior), job.get("values", job), excluded=(senior_id, job_id) in excluded_pairs)
+            senior_values = {**senior.get("values", senior), "id": senior_id}
+            job_values = {**job.get("values", job), "id": job_id}
+            evaluation = evaluate_pair(
+                senior_values,
+                job_values,
+                excluded=(senior_id, job_id) in excluded_pairs,
+            )
+            evaluations.setdefault(senior_id, []).append((job_id, evaluation))
             if evaluation.feasibility != "FEASIBLE":
                 continue
-            fit_score, score_detail = score_pair(senior.get("values", senior), job.get("values", job))
+            fit_score, score_detail = score_pair(senior_values, job_values)
             edge_index = len(graph[senior_start + senior_index])
             _add_edge(
                 graph,
                 senior_start + senior_index,
                 job_start + job_index,
                 1,
-                BASE_COST - _utility(senior.get("values", senior), fit_score),
+                BASE_COST
+                - _utility(
+                    senior_values,
+                    job_values,
+                    fit_score,
+                    senior_ranks[senior_id],
+                    job_ranks[job_id],
+                ),
             )
             edge_lookup[(senior_id, job_id)] = (senior_start + senior_index, edge_index, fit_score, score_detail)
     for job_index, job in enumerate(jobs):
@@ -144,12 +203,29 @@ def optimize_pairs(
         senior_id = int(senior["id"])
         selected = assigned.get(senior_id)
         if selected is None:
+            pair_evaluations = evaluations.get(senior_id, [])
+            reasons = [
+                reason
+                for _, evaluation in pair_evaluations
+                for reason in evaluation.unmet
+            ]
+            if not jobs or sum(_capacity(job.get("values", job)) for job in jobs) <= 0:
+                unmatched_reason = "NO_CAPACITY"
+            elif any(evaluation.feasibility == "REVIEW" for _, evaluation in pair_evaluations):
+                unmatched_reason = "REVIEW_REQUIRED"
+            elif pair_evaluations and all("EXCLUDED_PAIR" in evaluation.unmet for _, evaluation in pair_evaluations):
+                unmatched_reason = "EXCLUDED_PAIR"
+            else:
+                unmatched_reason = "NO_FEASIBLE_PAIR"
             results.append({
                 "seniorId": senior_id,
                 "jobId": None,
                 "outcome": "UNASSIGNED",
                 "fitScore": None,
-                "detail": {"reasons": ["NO_FEASIBLE_CAPACITY"], "unmatchedReason": "NO_FEASIBLE_CAPACITY"},
+                "detail": {
+                    "reasons": sorted(set(reasons)) or [unmatched_reason],
+                    "unmatchedReason": unmatched_reason,
+                },
             })
         else:
             job_id, fit_score, score_detail = selected

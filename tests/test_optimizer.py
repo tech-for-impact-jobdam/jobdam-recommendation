@@ -20,3 +20,20 @@ def test_optimizer_honors_capacity_and_exclusions():
     results = optimize_pairs(seniors, jobs, {(1, 10)})
     assert results[0]["outcome"] == "UNASSIGNED"
     assert results[0]["jobId"] is None
+    assert results[0]["detail"]["unmatchedReason"] == "EXCLUDED_PAIR"
+
+
+def test_optimizer_reports_review_required_when_no_pair_is_confirmed():
+    seniors = [
+        {
+            "id": 1,
+            "values": {
+                "commuteModes": ["TRANSIT"],
+                "answers": {"COMMUTE_CONSTRAINT": False},
+            },
+        }
+    ]
+    jobs = [{"id": 10, "values": {"status": "OPEN", "capacity": 1}}]
+    results = optimize_pairs(seniors, jobs, set())
+    assert results[0]["outcome"] == "UNASSIGNED"
+    assert results[0]["detail"]["unmatchedReason"] == "REVIEW_REQUIRED"

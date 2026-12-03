@@ -111,7 +111,18 @@ def _commute_score(senior: dict[str, Any], job: dict[str, Any]) -> tuple[float, 
     per_job_result = per_job.get(str(_value(job, "id"))) if isinstance(per_job, dict) else None
     minutes = _value(job, "commuteMinutes", "estimatedCommuteMinutes")
     if isinstance(per_job_result, dict):
-        minutes = _value(per_job_result, "durationMinutes", "commuteMinutes")
+        routes = _value(per_job_result, "routes")
+        if isinstance(routes, list) and routes:
+            durations = [
+                _value(route, "durationMinutes", "commuteMinutes")
+                for route in routes
+                if isinstance(route, dict)
+            ]
+            durations = [value for value in durations if value is not None]
+            if durations:
+                minutes = min(durations, key=lambda value: float(value))
+        else:
+            minutes = _value(per_job_result, "durationMinutes", "commuteMinutes")
     if minutes is None:
         minutes = _value(senior, "commuteMinutes", "estimatedCommuteMinutes")
     maximum = _answer(senior, "COMMUTE_MAX_TIME", "maxCommuteMinutes")
